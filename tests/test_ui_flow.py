@@ -95,6 +95,7 @@ def screenshot(win, name):
 
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
+    ui.theme.apply(app)
     report = {}
 
     # 1) Màn hình key: bỏ trống key

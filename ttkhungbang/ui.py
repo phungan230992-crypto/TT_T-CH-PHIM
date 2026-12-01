@@ -8,7 +8,7 @@ import traceback
 
 import numpy as np
 import pymupdf as fitz
-from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGraphicsPixmapItem,
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidget, QTableWidgetItem, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from . import __version__, analysis, logutil
+from . import __version__, analysis, logutil, theme
 from . import pdftools as T
 from . import separation as S
 from .claude_client import DEFAULT_MODEL, ChatSession, ClaudeError, ClaudeService
@@ -71,10 +71,16 @@ class KeyDialog(QDialog):
         self.setMinimumWidth(520)
         self.service: ClaudeService | None = None
         self.offline = False
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"<b>{APP_TITLE}</b><br>Nhập Claude API key cho phiên làm việc này. "
-                             "Key không được lưu, không ghi log; tắt phần mềm là mất."))
-        form = QFormLayout()
+        lay = QVBoxLayout(self); lay.setContentsMargins(24, 22, 24, 20); lay.setSpacing(12)
+        head = QHBoxLayout()
+        ic = QLabel(); ic.setPixmap(theme.icon("key", theme.ACCENT, 28).pixmap(28, 28)); head.addWidget(ic)
+        t = QLabel(f"<span style='font-size:13pt;font-weight:600'>{APP_TITLE}</span><br>"
+                   f"<span style='color:{theme.MUTED}'>Kết nối Claude cho phiên làm việc này</span>")
+        head.addWidget(t, 1); lay.addLayout(head)
+        note = QLabel("Key chỉ giữ trong bộ nhớ khi phần mềm đang mở: không lưu, không ghi log. "
+                      "Không có key vẫn tách phim được ở chế độ offline.")
+        note.setWordWrap(True); note.setObjectName("hint"); lay.addWidget(note)
+        form = QFormLayout(); form.setHorizontalSpacing(12); form.setVerticalSpacing(10)
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
         self.key.setPlaceholderText("sk-ant-...")
@@ -92,10 +98,9 @@ class KeyDialog(QDialog):
         lay.addWidget(self.status)
         btns = QHBoxLayout()
         self.btn_test = QPushButton("Kiểm tra kết nối")
-        self.btn_go = QPushButton("Vào phần mềm"); self.btn_go.setEnabled(False)
+        self.btn_go = QPushButton("Vào phần mềm"); self.btn_go.setEnabled(False); self.btn_go.setObjectName("primary")
         self.btn_off = QPushButton("Dùng offline")
-        for b in (self.btn_test, self.btn_go, self.btn_off):
-            btns.addWidget(b)
+        btns.addWidget(self.btn_off); btns.addStretch(); btns.addWidget(self.btn_test); btns.addWidget(self.btn_go)
         lay.addLayout(btns)
         self.btn_test.clicked.connect(self.test)
         self.btn_go.clicked.connect(self.accept)
@@ -153,7 +158,7 @@ class ImageView(QGraphicsView):
         self.setScene(QGraphicsScene(self))
         self.setRenderHints(QPainter.SmoothPixmapTransform | QPainter.Antialiasing)
         self.setDragMode(QGraphicsView.ScrollHandDrag)
-        self.setBackgroundBrush(QColor("#9aa0a6"))
+        self.setBackgroundBrush(QColor(theme.CANVAS))
         self.pix = QGraphicsPixmapItem(); self.scene().addItem(self.pix)
         self.overlays: list[QGraphicsRectItem] = []
         self.select_mode = False
@@ -216,7 +221,8 @@ class Collapsible(QWidget):
         lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0)
         self.btn = QToolButton(); self.btn.setText(title); self.btn.setCheckable(True)
         self.btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.btn.setArrowType(Qt.RightArrow); self.btn.setStyleSheet("QToolButton{border:none;font-weight:bold}")
+        self.btn.setArrowType(Qt.RightArrow)
+        self.btn.setStyleSheet("QToolButton{border:none;font-weight:600;padding:4px 0;color:%s}" % theme.MUTED)
         self.body = body
         lay.addWidget(self.btn); lay.addWidget(body)
         self.btn.toggled.connect(self._toggle)
@@ -262,134 +268,219 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ dựng giao diện
     def _build(self):
-        tb = QToolBar(); tb.setMovable(False); self.addToolBar(tb)
+        tb = QToolBar(); tb.setMovable(False); tb.setIconSize(QSize(20, 20))
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); self.addToolBar(tb)
 
-        def act(text, fn, tip=""):
-            a = QAction(text, self); a.triggered.connect(fn); a.setToolTip(tip or text); tb.addAction(a); return a
-        self.a_open = act("Mở PDF", self.open_pdf)
-        self.a_ref = act("Phim tham chiếu", self.open_ref, "Mở phim thợ / bản RIP đã duyệt để Claude đọc nhãn bảng và đối chiếu")
-        self.a_analyze = act("Phân tích (Claude)", self.analyze)
+        def act(text, fn, tip="", ico=None, primary=False):
+            a = QAction(text, self); a.triggered.connect(fn); a.setToolTip(tip or text)
+            if ico:
+                a.setIcon(theme.icon(ico, "#FFFFFF" if primary else theme.TEXT))
+            tb.addAction(a)
+            if primary:
+                tb.widgetForAction(a).setObjectName("primary")
+            return a
+        self.a_open = act("Mở PDF", self.open_pdf, "Mở PDF tài liệu mẫu (Ctrl+O)", "open")
+        self.a_open.setShortcut("Ctrl+O")
+        self.a_ref = act("Phim tham chiếu", self.open_ref,
+                         "Mở phim thợ / bản RIP đã duyệt để Claude đọc nhãn bảng và đối chiếu", "ref")
+        self.a_analyze = act("Phân tích", self.analyze, "Phân tích bằng Claude", "ai")
         tb.addSeparator()
-        self.a_preview = act("Xem trước phim", self.preview)
-        self.a_prev = act("◀ Bảng trước", lambda: self.show_film(self.film_idx - 1))
-        self.cb_film = QComboBox(); self.cb_film.setMinimumWidth(240); tb.addWidget(self.cb_film)
+        self.a_preview = act("Xem trước phim", self.preview, "Tách và xem trước từng bảng phim (F5)", "preview")
+        self.a_preview.setShortcut("F5")
+        self.a_prev = act("", lambda: self.show_film(self.film_idx - 1), "Bảng trước (Page Up)", "prev")
+        self.a_prev.setShortcut("PgUp")
+        self.cb_film = QComboBox(); self.cb_film.setMinimumWidth(260); tb.addWidget(self.cb_film)
+        self.cb_film.setPlaceholderText("Chưa có bảng phim")
         self.cb_film.currentIndexChanged.connect(lambda i: self.show_film(i) if i >= 0 else None)
-        self.a_next = act("Bảng sau ▶", lambda: self.show_film(self.film_idx + 1))
+        self.a_next = act("", lambda: self.show_film(self.film_idx + 1), "Bảng sau (Page Down)", "next")
+        self.a_next.setShortcut("PgDown")
         tb.addSeparator()
-        self.a_export = act("Xuất PDF", self.export)
-        tb.addSeparator()
-        tb.addWidget(QLabel(" Kéo chuột trên ảnh gốc để: "))
+        lab = QLabel("Kéo chuột trên ảnh gốc:"); lab.setObjectName("hint"); tb.addWidget(lab)
         self.cb_drag = QComboBox(); self.cb_drag.addItems(["Di chuyển ảnh", "Chọn vùng hình", "Thêm vùng loại trừ"])
         self.cb_drag.currentIndexChanged.connect(self._drag_mode)
         tb.addWidget(self.cb_drag)
-        self.a_redetect = act("Đo lại vùng hình", self.redetect)
+        self.a_redetect = act("Đo lại vùng hình", self.redetect, "Đo lại vùng hình tự động trên PDF", "measure")
+        sp = QWidget(); sp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); tb.addWidget(sp)
+        self.a_export = act("Xuất PDF", self.export, "Xuất PDF phim và kiểm tra lại tệp (Ctrl+S)", "export", primary=True)
+        self.a_export.setShortcut("Ctrl+S")
 
-        # trung tâm: ảnh gốc | ảnh phim
+        # trung tâm: ảnh gốc | ảnh phim, mỗi khung có thanh tiêu đề
         self.view_src = ImageView(); self.view_film = ImageView()
         self.view_src.rectSelected.connect(self._on_rect)
-        left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(2, 2, 2, 2)
-        self.lbl_src = QLabel("Ảnh gốc — chưa mở PDF"); ll.addWidget(self.lbl_src); ll.addWidget(self.view_src)
-        right = QWidget(); rl = QVBoxLayout(right); rl.setContentsMargins(2, 2, 2, 2)
-        self.lbl_film = QLabel("Ảnh phim — bấm Xem trước phim"); self.lbl_film.setStyleSheet("font-weight:bold")
-        rl.addWidget(self.lbl_film); rl.addWidget(self.view_film)
-        split = QSplitter(Qt.Horizontal); split.addWidget(left); split.addWidget(right)
 
-        # cột phải: thông số
-        panel = QWidget(); pl = QVBoxLayout(panel)
-        form = QFormLayout()
-        self.ed_ma = QLineEdit(); form.addRow("Mã mẫu", self.ed_ma)
-        self.sp_trang = QSpinBox(); self.sp_trang.setRange(1, 1); form.addRow("Trang", self.sp_trang)
+        def pane(lbl: QLabel, view):
+            w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(0)
+            lbl.setObjectName("paneTitle"); lay.addWidget(lbl); lay.addWidget(view)
+            return w
+        self.lbl_src = QLabel("Ảnh gốc — chưa mở PDF")
+        self.lbl_film = QLabel("Ảnh phim — bấm Xem trước phim")
+        split = QSplitter(Qt.Horizontal); split.setHandleWidth(2)
+        split.addWidget(pane(self.lbl_src, self.view_src)); split.addWidget(pane(self.lbl_film, self.view_film))
+        split.setStretchFactor(0, 2); split.setStretchFactor(1, 3)
+
+        # cột phải: các thẻ thông số
+        panel = QWidget(); pl = QVBoxLayout(panel); pl.setContentsMargins(12, 12, 12, 12); pl.setSpacing(10)
+
+        def card(title: str, hint: str = "", ico: str | None = None):
+            f = QFrame(); f.setObjectName("card")
+            lay = QVBoxLayout(f); lay.setContentsMargins(14, 10, 14, 12); lay.setSpacing(8)
+            head = QHBoxLayout(); head.setSpacing(6)
+            if ico:
+                il = QLabel(); il.setPixmap(theme.icon(ico, theme.ACCENT, 16).pixmap(16, 16)); head.addWidget(il)
+            t = QLabel(title); t.setObjectName("cardTitle"); head.addWidget(t)
+            if hint:
+                h = QLabel(hint); h.setObjectName("cardHint"); head.addWidget(h)
+            head.addStretch()
+            lay.addLayout(head)
+            pl.addWidget(f)
+            return f, lay, head
+
+        def field(text):
+            lb = QLabel(text); lb.setObjectName("fieldLabel"); return lb
+
+        # Thẻ 1: mẫu
+        _, lay, _ = card("Thông tin mẫu", ico="open")
+        g = QGridLayout(); g.setHorizontalSpacing(10); g.setVerticalSpacing(8)
+        self.ed_ma = QLineEdit()
+        self.sp_trang = QSpinBox(); self.sp_trang.setRange(1, 1); self.sp_trang.setFixedWidth(80)
         self.sp_trang.valueChanged.connect(self._page_changed)
         self.cb_size = QComboBox(); self.cb_size.currentIndexChanged.connect(self._size_chosen)
-        form.addRow("Size", self.cb_size)
+        self.cb_size.setPlaceholderText("Chưa có size")
+        g.addWidget(field("Mã mẫu"), 0, 0); g.addWidget(self.ed_ma, 0, 1); g.addWidget(field("Trang"), 0, 2)
+        g.addWidget(self.sp_trang, 0, 3)
+        g.addWidget(field("Size"), 1, 0); g.addWidget(self.cb_size, 1, 1, 1, 3)
+        g.setColumnStretch(1, 1)
+        lay.addLayout(g)
+
+        # Thẻ 2: khổ và vùng hình
+        _, lay, _ = card("Khổ hình và vùng in", "đơn vị mm", "measure")
+        g = QGridLayout(); g.setHorizontalSpacing(10); g.setVerticalSpacing(8)
         self.sp_w = self._dspin(0, 3000); self.sp_h = self._dspin(0, 3000)
         self.ck_ratio = QCheckBox("Giữ tỷ lệ"); self.ck_ratio.setChecked(True)
-        r = QHBoxLayout(); r.addWidget(QLabel("Rộng")); r.addWidget(self.sp_w); r.addWidget(QLabel("Cao"))
-        r.addWidget(self.sp_h); r.addWidget(self.ck_ratio)
-        form.addRow("Khổ hình (mm)", r)
         self.sp_w.valueChanged.connect(lambda v: self._ratio("w"))
         self.sp_h.valueChanged.connect(lambda v: self._ratio("h"))
+        g.addWidget(field("Khổ thiết kế"), 0, 0); g.addWidget(field("Rộng"), 0, 1); g.addWidget(self.sp_w, 0, 2)
+        g.addWidget(field("Cao"), 0, 3); g.addWidget(self.sp_h, 0, 4); g.addWidget(self.ck_ratio, 0, 5)
         self.sp_bw = self._dspin(-50, 50); self.sp_bh = self._dspin(-50, 50)
-        r = QHBoxLayout(); r.addWidget(QLabel("+ngang")); r.addWidget(self.sp_bw); r.addWidget(QLabel("+dọc"))
-        r.addWidget(self.sp_bh)
-        form.addRow("Phần bù khổ phim (mm)", r)
+        g.addWidget(field("Phần bù khổ phim"), 1, 0); g.addWidget(field("+ngang"), 1, 1); g.addWidget(self.sp_bw, 1, 2)
+        g.addWidget(field("+dọc"), 1, 3); g.addWidget(self.sp_bh, 1, 4)
         self.sp_v = [self._dspin(-5000, 5000, 3) for _ in range(4)]
-        r = QGridLayout()
-        for i, (lab, sp) in enumerate(zip(("x0", "y0", "x1", "y1"), self.sp_v)):
-            r.addWidget(QLabel(lab), 0, 2 * i); r.addWidget(sp, 0, 2 * i + 1)
-            sp.valueChanged.connect(self._vung_changed)
-        self.lbl_vung = QLabel(""); self.lbl_vung.setStyleSheet("color:#555")
-        r.addWidget(self.lbl_vung, 1, 0, 1, 8)
+        r = QGridLayout(); r.setContentsMargins(0, 0, 0, 0); r.setHorizontalSpacing(10)
+        for i, (labv, s) in enumerate(zip(("x0", "y0", "x1", "y1"), self.sp_v)):
+            r.addWidget(field(labv), i // 2, (i % 2) * 2); r.addWidget(s, i // 2, (i % 2) * 2 + 1)
+            s.valueChanged.connect(self._vung_changed)
+        r.setColumnStretch(4, 1)
         self.w_vung = QWidget(); self.w_vung.setLayout(r)
-        form.addRow("Vùng hình (mm)", self.w_vung)
-        self.ed_nen = QLineEdit(); self.ed_nen.setMaximumWidth(100)
-        self.sw_nen = QLabel(); self.sw_nen.setFixedSize(22, 22)
+        g.addWidget(field("Vùng hình trên PDF"), 2, 0, Qt.AlignTop); g.addWidget(self.w_vung, 2, 1, 1, 5)
+        self.lbl_vung = QLabel(""); self.lbl_vung.setObjectName("hint"); self.lbl_vung.setWordWrap(True)
+        g.addWidget(self.lbl_vung, 3, 1, 1, 5)
+        g.setColumnStretch(6, 1)
+        lay.addLayout(g)
+
+        # Thẻ 3: phim
+        _, lay, _ = card("Phim xuất", ico="export")
+        g = QGridLayout(); g.setHorizontalSpacing(10); g.setVerticalSpacing(8)
+        self.ed_nen = QLineEdit(); self.ed_nen.setFixedWidth(100)
+        self.sw_nen = QLabel(); self.sw_nen.setFixedSize(24, 24)
         self.ed_nen.textChanged.connect(lambda t: self._swatch(self.sw_nen, t))
-        r = QHBoxLayout(); r.addWidget(self.ed_nen); r.addWidget(self.sw_nen); r.addStretch()
-        form.addRow("Nền (màu đo)", r)
         self.cb_kieu = QComboBox(); self.cb_kieu.addItems(["K liên tục cho RIP", "Nét đen trắng (1 bit)"])
         self.cb_dpi = QComboBox(); self.cb_dpi.addItems(["150", "300", "600"]); self.cb_dpi.setCurrentText("300")
-        self.ck_ann = QCheckBox("Bỏ mũi tên/chú thích"); self.ck_ann.setChecked(True)
-        r = QHBoxLayout(); r.addWidget(self.cb_kieu); r.addWidget(QLabel("dpi")); r.addWidget(self.cb_dpi)
-        r.addWidget(self.ck_ann)
-        form.addRow("Phim", r)
-        pl.addLayout(form)
+        self.cb_dpi.setFixedWidth(80)
+        self.ck_ann = QCheckBox("Bỏ mũi tên / chú thích"); self.ck_ann.setChecked(True)
+        g.addWidget(field("Nền (màu đo)"), 0, 0); g.addWidget(self.ed_nen, 0, 1); g.addWidget(self.sw_nen, 0, 2)
+        g.addWidget(self.ck_ann, 0, 3, 1, 2)
+        g.addWidget(field("Kiểu phim"), 1, 0); g.addWidget(self.cb_kieu, 1, 1, 1, 2)
+        g.addWidget(field("dpi"), 1, 3, Qt.AlignRight); g.addWidget(self.cb_dpi, 1, 4)
+        g.setColumnStretch(5, 1)
+        lay.addLayout(g)
 
-        pl.addWidget(QLabel("<b>Bảng phim</b> (bấm đúp ô màu đo được để thêm vào bảng đang chọn)"))
+        # Thẻ 4: bảng phim
+        _, lay, head = card("Bảng phim", "bấm đúp ô màu bên dưới để thêm vào bảng đang chọn", "plates")
+        b = QPushButton(theme.icon("plus", theme.TEXT, 16), "Thêm"); b.clicked.connect(self.add_plate); head.addWidget(b)
+        b = QPushButton(theme.icon("trash", theme.TEXT, 16), "Xoá"); b.clicked.connect(self.del_plate); head.addWidget(b)
         self.tbl = QTableWidget(0, len(PLATE_COLS)); self.tbl.setHorizontalHeaderLabels(PLATE_COLS)
-        self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        self.tbl.horizontalHeader().setStretchLastSection(True)
+        hh = self.tbl.horizontalHeader(); hh.setSectionResizeMode(QHeaderView.Interactive)
+        hh.setStretchLastSection(True); hh.setHighlightSections(False)
+        for c, w in enumerate((56, 170, 150, 170, 70, 110, 80)):
+            self.tbl.setColumnWidth(c, w)
+        self.tbl.verticalHeader().setVisible(False)
+        self.tbl.verticalHeader().setDefaultSectionSize(30)
+        self.tbl.setAlternatingRowColors(True); self.tbl.setShowGrid(False)
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setMinimumHeight(170)
-        pl.addWidget(self.tbl)
-        r = QHBoxLayout()
-        b = QPushButton("Thêm bảng"); b.clicked.connect(self.add_plate); r.addWidget(b)
-        b = QPushButton("Xoá bảng"); b.clicked.connect(self.del_plate); r.addWidget(b)
-        r.addStretch(); pl.addLayout(r)
+        lay.addWidget(self.tbl)
+        lay.addWidget(field("Màu đo được trong vùng hình"))
         self.lst_colors = QListWidget(); self.lst_colors.setViewMode(QListWidget.IconMode)
-        self.lst_colors.setMaximumHeight(70); self.lst_colors.setIconSize(self.lst_colors.iconSize() * 1.2)
+        self.lst_colors.setFlow(QListWidget.LeftToRight); self.lst_colors.setWrapping(True)
+        self.lst_colors.setSpacing(4); self.lst_colors.setMovement(QListWidget.Static)
+        self.lst_colors.setMaximumHeight(84); self.lst_colors.setIconSize(QSize(30, 30))
+        self.lst_colors.setFrameShape(QFrame.NoFrame)
         self.lst_colors.itemDoubleClicked.connect(self._color_to_plate)
-        pl.addWidget(QLabel("Màu đo được trong vùng hình")); pl.addWidget(self.lst_colors)
-        pl.addWidget(QLabel("<b style='color:#b00'>Mục cần xác nhận / còn thiếu</b>"))
-        self.lst_issue = QListWidget(); self.lst_issue.setMaximumHeight(110); self.lst_issue.setWordWrap(True)
-        pl.addWidget(self.lst_issue)
+        lay.addWidget(self.lst_colors)
 
+        # Thẻ 5: cần xác nhận
+        self.card_issue, lay, _ = card("Mục cần xác nhận / còn thiếu", ico="warn")
+        self.card_issue.findChild(QLabel, "cardTitle").setObjectName("issueTitle")
+        self.lst_issue = QListWidget(); self.lst_issue.setMaximumHeight(120); self.lst_issue.setWordWrap(True)
+        self.lst_issue.setFrameShape(QFrame.NoFrame)
+        lay.addWidget(self.lst_issue)
         self.txt_result = QPlainTextEdit(); self.txt_result.setReadOnly(True); self.txt_result.setMinimumHeight(200)
         self.txt_result.setMaximumHeight(260)
         self.col_result = Collapsible("Kết quả phân tích và thời gian", self.txt_result, expanded=False)
-        pl.addWidget(self.col_result)
+        lay.addWidget(self.col_result)
+        pl.addStretch()
 
-        chat = QWidget(); cl = QVBoxLayout(chat); cl.setContentsMargins(0, 0, 0, 0)
-        self.chat_view = QTextBrowser(); self.chat_view.setMinimumHeight(150)
+        scroll = QScrollArea(); scroll.setWidget(panel); scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        # Kĩ Thuật AI: luôn hiện dưới cột thông số
+        chat = QFrame(); chat.setObjectName("card")
+        cl = QVBoxLayout(chat); cl.setContentsMargins(14, 10, 14, 12); cl.setSpacing(8)
+        head = QHBoxLayout()
+        il = QLabel(); il.setPixmap(theme.icon("ai", theme.ACCENT, 16).pixmap(16, 16)); head.addWidget(il)
+        t = QLabel("Kĩ Thuật AI"); t.setObjectName("cardTitle"); head.addWidget(t)
+        h = QLabel("chat góp ý, nhớ thông số hiện tại"); h.setObjectName("cardHint"); head.addWidget(h)
+        head.addStretch(); cl.addLayout(head)
+        self.chat_view = QTextBrowser(); self.chat_view.setMinimumHeight(120); self.chat_view.setOpenExternalLinks(False)
         self.chat_in = QLineEdit(); self.chat_in.setPlaceholderText("Ví dụ: đổi khổ ngang xuống 200 mm, giữ tỷ lệ")
         self.chat_in.returnPressed.connect(self.send_chat)
-        self.btn_send = QPushButton("Gửi"); self.btn_send.clicked.connect(self.send_chat)
-        self.btn_apply = QPushButton("Áp dụng đề xuất"); self.btn_apply.clicked.connect(self.apply_proposal)
+        self.btn_send = QPushButton(theme.icon("send", theme.TEXT, 16), "Gửi"); self.btn_send.clicked.connect(self.send_chat)
+        self.btn_apply = QPushButton(theme.icon("check", "#FFFFFF", 16), "Áp dụng đề xuất")
+        self.btn_apply.setObjectName("primary"); self.btn_apply.clicked.connect(self.apply_proposal)
         cl.addWidget(self.chat_view)
-        r = QHBoxLayout(); r.addWidget(self.chat_in); r.addWidget(self.btn_send); r.addWidget(self.btn_apply)
+        r = QHBoxLayout(); r.addWidget(self.chat_in, 1); r.addWidget(self.btn_send); r.addWidget(self.btn_apply)
         cl.addLayout(r)
-        pl.addWidget(Collapsible("Kĩ Thuật AI — chat góp ý", chat, expanded=True))
+        chat_wrap = QWidget(); cw = QVBoxLayout(chat_wrap); cw.setContentsMargins(12, 0, 12, 12); cw.addWidget(chat)
 
-        scroll = QScrollArea(); scroll.setWidget(panel); scroll.setWidgetResizable(True); scroll.setMinimumWidth(560)
-        main = QSplitter(Qt.Horizontal); main.addWidget(split); main.addWidget(scroll)
-        main.setStretchFactor(0, 3); main.setStretchFactor(1, 2)
+        side = QSplitter(Qt.Vertical); side.addWidget(scroll); side.addWidget(chat_wrap)
+        side.setStretchFactor(0, 3); side.setStretchFactor(1, 1); side.setChildrenCollapsible(False)
+        side.setSizes([640, 300])
+        side.setMinimumWidth(600)
+        main = QSplitter(Qt.Horizontal); main.addWidget(split); main.addWidget(side)
+        main.setStretchFactor(0, 3); main.setStretchFactor(1, 2); main.setHandleWidth(1)
         self.setCentralWidget(main)
 
-        self.lbl_status = QLabel("Sẵn sàng."); self.lbl_busy = QLabel("")
-        self.lbl_busy.setStyleSheet("color:#0050b0;font-weight:bold")
+        self.lbl_status = QLabel("Sẵn sàng."); self.lbl_busy = QLabel(""); self.lbl_busy.setObjectName("busy")
+        self.lbl_conn = QLabel()
+        if self.service:
+            self.lbl_conn.setText(f"●  Claude: {self.service.model}"); self.lbl_conn.setObjectName("badgeOn")
+        else:
+            self.lbl_conn.setText("○  Offline: tách cục bộ"); self.lbl_conn.setObjectName("badgeOff")
         self.statusBar().addWidget(self.lbl_status, 1); self.statusBar().addPermanentWidget(self.lbl_busy)
+        self.statusBar().addPermanentWidget(self.lbl_conn)
 
     def _dspin(self, lo, hi, dec=2):
         s = QDoubleSpinBox(); s.setRange(lo, hi); s.setDecimals(dec); s.setSingleStep(0.5); s.setKeyboardTracking(False)
+        s.setMinimumWidth(96); s.setMaximumWidth(120); s.setAlignment(Qt.AlignRight)
         return s
 
     @staticmethod
     def _swatch(lbl: QLabel, hx: str):
         try:
             r, g, b = hex_to_rgb(hx)
-            lbl.setStyleSheet(f"background:rgb({r},{g},{b});border:1px solid #333")
+            lbl.setStyleSheet(f"background:rgb({r},{g},{b});border:1px solid #9AA0A8;border-radius:4px")
         except ValueError:
-            lbl.setStyleSheet("background:transparent;border:1px dashed #b00")
+            lbl.setStyleSheet("background:transparent;border:1px dashed #B42318;border-radius:4px")
 
     # ------------------------------------------------------------ bận / thời gian
     def busy(self, text: str):
@@ -706,11 +797,13 @@ class MainWindow(QMainWindow):
 
     def _highlight_missing(self):
         txt = " ".join(self.plan.can_xac_nhan).lower()
-        red = "background:#ffd6d6"
-        for w, keys in ((self.sp_w, ("kích thước",)), (self.sp_h, ("kích thước",)), (self.w_vung, ("vùng hình",))):
-            w.setStyleSheet(red if any(k in txt for k in keys) or
-                            (w in (self.sp_w, self.sp_h) and w.value() <= 0) else "")
-        self.w_vung.setStyleSheet(red if len(self.plan.vung_cat_mm) != 4 else "")
+
+        def mark(w, on):
+            w.setProperty("missing", bool(on)); w.style().unpolish(w); w.style().polish(w)
+        for w in (self.sp_w, self.sp_h):
+            mark(w, "kích thước" in txt or w.value() <= 0)
+        for w in self.sp_v:
+            mark(w, len(self.plan.vung_cat_mm) != 4)
 
     # ------------------------------------------------------------ Claude: phân tích
     def analyze(self):
@@ -786,8 +879,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ Claude: chat
     def _chat_append(self, who, text):
         who = "Kĩ Thuật AI" if who == "Claude" else who
-        color = "#0050b0" if who == "Kĩ Thuật AI" else "#333"
-        self.chat_view.append(f"<p><b style='color:{color}'>{who}:</b> {text.replace(chr(10), '<br>')}</p>")
+        ai = who == "Kĩ Thuật AI"
+        bg, col = ("#EEF3FA", theme.ACCENT) if ai else ("#F4F5F7", theme.TEXT)
+        body = text.replace("&", "&amp;").replace("<", "&lt;").replace(chr(10), "<br>")
+        self.chat_view.append(f"<table width='100%' cellpadding='8' style='margin:4px 0'><tr><td style='background:{bg}'>"
+                              f"<b style='color:{col}'>{who}</b><br>{body}</td></tr></table>")
 
     def send_chat(self):
         q = self.chat_in.text().strip()
@@ -965,6 +1061,7 @@ def main_gui(argv=None):
     import sys
     app = QApplication(argv or sys.argv)
     app.setApplicationName("TT Khung Bang")
+    theme.apply(app)
     dlg = KeyDialog()
     if dlg.exec() != QDialog.Accepted:
         return 0
