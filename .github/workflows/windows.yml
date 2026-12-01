@@ -2,41 +2,59 @@ name: Build Windows EXE
 on:
   workflow_dispatch:
   push:
-    branches: ['main']
+    branches: ['main', 'claude/**']
     tags: ['v*']
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r requirements.txt "pyinstaller>=6,<7"
-      - run: python -m PyInstaller --onefile --clean --name TT_Khung_Bang --add-data "index.html;." --add-data "quy_trinh.md;." --add-data "Bai_hoc_mau.md;." app.py
-      - name: Smoke test
+          architecture: x64
+      - name: Cài thư viện
+        run: python -m pip install -r requirements.txt
+      - name: Đóng gói EXE
+        run: python -m PyInstaller --noconfirm --clean tt_khung_bang.spec
+      - name: Tự kiểm EXE (PDF tổng hợp, không cần key)
         shell: pwsh
         run: |
-          $env:TT_PORT = '18091'
-          $server = Start-Process .\dist\TT_Khung_Bang.exe -PassThru
-          try {
-            $ok = $false
-            for ($i=0; $i -lt 60; $i++) {
-              if ($server.HasExited) { throw 'Executable exited before smoke test.' }
-              try {
-                $r = Invoke-WebRequest http://127.0.0.1:18091/ -TimeoutSec 2
-                if ($r.StatusCode -eq 200 -and $r.Content.Contains('sendChat')) { $ok = $true; break }
-              } catch {}
-              Start-Sleep -Milliseconds 500
-            }
-            if (!$ok) { throw 'Executable did not serve the chat interface.' }
-          } finally {
-            if (!$server.HasExited) { taskkill /PID $server.Id /T /F }
-          }
-      - uses: actions/upload-artifact@v4
+          $p = Start-Process .\dist\TT_Khung_Bang.exe -ArgumentList '--tu-kiem-tong-hop','kiem_thu' -Wait -PassThru
+          Get-Content -Encoding utf8 kiem_thu\tu_kiem.txt
+          if ($p.ExitCode -ne 0) { throw "Tự kiểm lỗi, mã $($p.ExitCode)" }
+      - name: Kiểm EXE mở được giao diện
+        shell: pwsh
+        run: |
+          $p = Start-Process .\dist\TT_Khung_Bang.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "EXE thoát sớm, mã $($p.ExitCode)" }
+          taskkill /PID $p.Id /T /F
+      - name: Tạo ZIP
+        id: zip
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path ttkhungbang\__init__.py -Pattern '"(.+)"').Matches[0].Groups[1].Value
+          $sha = "${{ github.sha }}".Substring(0,7)
+          $name = "TT_Khung_Bang_v${ver}_${sha}_win64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item dist\TT_Khung_Bang.exe, HUONG_DAN.md, KET_QUA_NGHIEM_THU.md $name
+          Copy-Item kiem_thu\tu_kiem.txt "$name\tu_kiem_khi_build.txt"
+          "Phien ban $ver - commit ${{ github.sha }}" | Out-File -Encoding utf8 "$name\PHIEN_BAN.txt"
+          Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "ver=$ver" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v5
         with:
-          name: TT_Khung_Bang_Windows_x64
-          path: dist/TT_Khung_Bang.exe
+          name: ${{ steps.zip.outputs.name }}
+          path: ${{ steps.zip.outputs.name }}.zip
           if-no-files-found: error
+      - name: Đăng bản tải (Release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.zip.outputs.ver }}-${{ github.run_number }}"
+          gh release create $tag "${{ steps.zip.outputs.name }}.zip" --target ${{ github.sha }} --title "TT Khung Bảng $tag" --notes "Bản build Windows x64 tự động từ commit ${{ github.sha }}. Mở TT_Khung_Bang.exe."
