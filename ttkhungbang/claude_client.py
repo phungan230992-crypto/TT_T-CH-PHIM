@@ -96,6 +96,7 @@ class ClaudeService:
     def __init__(self, api_key: str, model: str = DEFAULT_MODEL):
         self._key = api_key.strip()
         self.model = model.strip() or DEFAULT_MODEL
+        self.usage_log: list[dict] = []
         self.last_content: list[dict] = []
         self._client = anthropic.Anthropic(api_key=self._key, max_retries=2, timeout=900.0)
 
@@ -126,11 +127,24 @@ class ClaudeService:
                 output_config={"effort": "low"},
                 messages=[{"role": "user", "content": "Trả lời đúng một chữ: OK"}],
             )
-            return r.model
         except Exception as e:  # noqa: BLE001
             raise self._explain(e) from None
+        self._count(r, "Kiểm tra kết nối")
+        return r.model
 
-    def _structured(self, system, messages, schema, effort="high") -> dict[str, Any]:
+    def _count(self, msg, label: str) -> None:
+        """Ghi số token thật của lần gọi (chỉ số đếm, không có nội dung hay key)."""
+        u = getattr(msg, "usage", None)
+        if u is None:
+            return
+        d = {"buoc": label,
+             "vao": int(getattr(u, "input_tokens", 0) or 0),
+             "cache_ghi": int(getattr(u, "cache_creation_input_tokens", 0) or 0),
+             "cache_doc": int(getattr(u, "cache_read_input_tokens", 0) or 0),
+             "ra": int(getattr(u, "output_tokens", 0) or 0)}
+        self.usage_log.append(d)
+
+    def _structured(self, system, messages, schema, effort="high", label: str = "") -> dict[str, Any]:
         kwargs = dict(
             model=self.model, max_tokens=32000, system=system, messages=messages,
             thinking={"type": "adaptive"},
@@ -150,6 +164,7 @@ class ClaudeService:
                     msg = s.get_final_message()
         except Exception as e:  # noqa: BLE001
             raise self._explain(e) from None
+        self._count(msg, label or "Gọi Claude")
         if msg.stop_reason == "refusal":
             raise ClaudeError("Claude từ chối yêu cầu này.")
         if msg.stop_reason == "max_tokens":
@@ -182,7 +197,7 @@ class ClaudeService:
             prompt += f"\nChữ trích từ phim tham chiếu:\n{ref_text}\n"
         prompt += "\nPhân tích mẫu in lụa này và trả dữ liệu theo lược đồ."
         content.append({"type": "text", "text": prompt})
-        return self._structured(SYSTEM_ANALYZE, [{"role": "user", "content": content}], ANALYSIS_SCHEMA, effort="high")
+        return self._structured(SYSTEM_ANALYZE, [{"role": "user", "content": content}], ANALYSIS_SCHEMA, effort="high", label="Phân tích mẫu")
 
 
 class ChatSession:
@@ -209,7 +224,7 @@ class ChatSession:
                         f"THÔNG SỐ HIỆN TẠI:\n{json.dumps(current_plan, ensure_ascii=False)}\n"
                         f"Màu đo được: {colors}\n\nYÊU CẦU: {text}"})
         msgs = self.history + [{"role": "user", "content": content}]
-        out = self.svc._structured(SYSTEM_CHAT, msgs, CHAT_SCHEMA, effort="medium")
+        out = self.svc._structured(SYSTEM_CHAT, msgs, CHAT_SCHEMA, effort="medium", label="Chat Kĩ Thuật AI")
         self.history = msgs + [{"role": "assistant", "content": self.svc.last_content}]
         if on_done:
             on_done(out)

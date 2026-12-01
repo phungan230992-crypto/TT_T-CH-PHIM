@@ -32,7 +32,7 @@ class FakeService:
         time.sleep(0.2)
         return self.analysis
 
-    def _structured(self, system, messages, schema, effort="high"):
+    def _structured(self, system, messages, schema, effort="high", label=""):
         # lượt chat: tính lại cạnh còn lại theo thông số hiện tại gửi kèm (như Claude được dặn)
         txt = messages[-1]["content"][-1]["text"]
         cur = json.loads(txt.split("THÔNG SỐ HIỆN TẠI:\n", 1)[1].split("\nMàu đo được", 1)[0])
@@ -95,6 +95,7 @@ def screenshot(win, name):
 
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
+    ui.theme.apply(app)
     report = {}
 
     # 1) Màn hình key: bỏ trống key
