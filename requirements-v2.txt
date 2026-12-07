@@ -1,0 +1,7 @@
+PySide6-Essentials==6.12.1
+PyMuPDF==2.2
+numpy>=2.0,<3
+scipy>=1.13
+opencv-python-headless>=4.10
+Pillow>=11
+pyinstaller>=6.10,<7
