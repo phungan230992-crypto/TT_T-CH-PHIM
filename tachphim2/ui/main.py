@@ -327,7 +327,7 @@ class Main(QMainWindow):
         # cột trái
         left = QWidget(); lv = QVBoxLayout(left); left.setFixedWidth(340)
         g = QGroupBox('Thông tin mẫu'); f = QFormLayout(g); lv.addWidget(g)
-        self.e_code = QLineEdit(); self.e_code.setPlaceholderText('VD: GKT031652')
+        self.e_code = QLineEdit(); self.e_code.setPlaceholderText('VD: ABC123456')
         self.e_ver = QLineEdit('v0.1')
         self.c_status = QComboBox(); self.c_status.addItems(STATUS); self.c_status.setCurrentIndex(1)
         self.e_note = QLineEdit(); self.e_note.setPlaceholderText('Ghi chú cho kỹ thuật (tùy chọn)')
